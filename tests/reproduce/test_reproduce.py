@@ -3,7 +3,7 @@ from threading import Thread
 from typing import Any, Generator, override
 
 import pytest
-from playwright.async_api import Page
+from playwright.sync_api import Browser, sync_playwright
 
 statuses = [
     *range(100, 104),
@@ -57,7 +57,29 @@ def web_server() -> Generator[str]:
         thread.join()
 
 
-@pytest.mark.asyncio(loop_scope="session")
-@pytest.mark.parametrize("status_code", statuses)
-async def test_reproduce(status_code: int, page: Page, web_server: str):
-    await page.goto(f"{web_server}/{status_code}", wait_until="load", timeout=5000)
+@pytest.fixture(scope="session")
+def browser(request) -> Generator[Browser]:
+    with sync_playwright() as playwright:
+        browser = playwright[request.param[0]].launch(channel=request.param[1])
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize(
+    "browser",
+    [
+        pytest.param(["firefox", None], id="(browser=firefox)-(channel=none)"),
+        pytest.param(["chromium", None], id="(browser=chromium)-(channel=none)"),
+        pytest.param(["chromium", "chromium"], id="(browser=chromium)-(channel=chromium)"),
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize("status_code", [pytest.param(it, id=f"(status={it})") for it in statuses])
+def test_reproduce(browser: Browser, status_code: int, web_server: str):
+    page = browser.new_page()
+    try:
+        page.goto(f"{web_server}/{status_code}", wait_until="load", timeout=5000)
+    finally:
+        page.close()
